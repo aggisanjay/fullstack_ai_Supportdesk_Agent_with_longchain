@@ -31,9 +31,13 @@ export function AnimatedCounter({
     const end = Number.isFinite(value) ? value : 0;
 
     if (prefersReducedMotion() || duration <= 0 || start === end) {
-      setDisplayValue(end);
-      prevRef.current = end;
-      return;
+      rafRef.current = requestAnimationFrame(() => {
+        setDisplayValue(end);
+        prevRef.current = end;
+      });
+      return () => {
+        if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      };
     }
 
     const startTime = performance.now();
@@ -41,7 +45,6 @@ export function AnimatedCounter({
     const step = (now: number) => {
       const elapsed = now - startTime;
       const progress = Math.min(1, elapsed / duration);
-      // Cubic ease-out for crisp, restrained deceleration
       const eased = 1 - Math.pow(1 - progress, 3);
       const current = start + (end - start) * eased;
       setDisplayValue(current);

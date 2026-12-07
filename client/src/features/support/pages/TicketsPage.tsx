@@ -29,7 +29,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import StepTrace from "../components/StepTrace";
 import { ESCALATION_FLOOR, SAMPLE_PRESETS } from "../constants";
 import { useSupport } from "../supportCtx";
-import type { ProviderId, Ticket } from "../types";
+import type { ProviderId } from "../types";
 
 type TicketStatusFilter = "all" | "open" | "pending" | "resolved" | "escalated";
 
@@ -87,7 +87,7 @@ export default function TicketsPage() {
     [statusCounts],
   );
 
-  const canUpdateStatus = user?.role !== "customer";
+  const canUpdateStatus = (user as { role?: string } | null)?.role !== "customer";
   const latestAiMessage = activeTicket
     ? [...activeTicket.messages].reverse().find((m) => m.sender === "ai")
     : undefined;
