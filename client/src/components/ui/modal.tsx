@@ -45,7 +45,7 @@ export function Modal({
         ref={modalRef}
         role="dialog"
         aria-modal="true"
-        className={`relative w-full ${maxWidth} rounded-2xl bg-[#0e1018] border border-[#242838] p-6 shadow-xl z-10 space-y-4`}
+        className={`corbel-modal-enter relative w-full ${maxWidth} rounded-2xl bg-[#0e1018] border border-[#242838] p-6 shadow-xl z-10 space-y-4`}
       >
         <div className="flex items-start justify-between gap-4 border-b border-[#242838] pb-3">
           <div>

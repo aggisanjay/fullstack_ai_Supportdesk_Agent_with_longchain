@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { AlertTriangle, ArrowUpRight, Check, ExternalLink, Loader2, Minus, RotateCcw, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AlertTriangle, ArrowUpRight, Check, ChevronDown, ExternalLink, Loader2, Minus, RotateCcw, X } from "lucide-react";
 import { ESCALATION_FLOOR, PIPELINE_STAGES } from "../constants";
 import type { RunState, StageState } from "../useRunPipeline";
 
@@ -34,37 +34,53 @@ function ConfidenceRing({ value }: { value: number }) {
 }
 
 function StageCard({ index, stage, st, elapsed }: { index: number; stage: (typeof PIPELINE_STAGES)[number]; st: StageState; elapsed: number }) {
+  const [expanded, setExpanded] = useState(true);
   const running = st.status === "running";
   const done = st.status === "done";
   const skipped = st.status === "skipped";
   const live = running ? Math.max(0, elapsed - (st.startedAt ?? 0)) : null;
+  const hasDetails = Boolean((st.rows?.length || st.items?.length) && (done || skipped));
+
   return (
     <li className="relative pl-9">
       {/* rail */}
       {index < PIPELINE_STAGES.length - 1 && (
-        <span className={`absolute left-[13px] top-7 bottom-[-14px] w-px ${done || skipped ? "bg-[#5be3a8]/40" : "bg-[#242838]"}`} />
+        <span className={`absolute left-[13px] top-7 bottom-[-14px] w-px transition-colors duration-300 ${done || skipped ? "bg-[#5be3a8]/40" : "bg-[#242838]"}`} />
       )}
       <span
-        className={`absolute left-0 top-0.5 grid h-[27px] w-[27px] place-items-center rounded-full border text-[11px] ${
+        className={`absolute left-0 top-0.5 grid h-[27px] w-[27px] place-items-center rounded-full border text-[11px] transition-colors duration-200 ${
           running ? "border-[#ff6b0a] bg-[#ff6b0a1a] text-[#ff6b0a]" : done ? "border-[#5be3a8]/50 bg-[#5be3a81a] text-[#5be3a8]" : skipped ? "border-[#323852] text-[#767c92]" : "border-[#242838] text-[#4b5167]"
         }`}
       >
         {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : done ? <Check className="h-3.5 w-3.5" /> : skipped ? <Minus className="h-3.5 w-3.5" /> : index + 1}
       </span>
 
-      <div className={`rounded-xl border p-3.5 transition-all duration-500 ${running ? "border-[#ff6b0a]/60 bg-[#ff6b0a0d]" : "border-[#242838] bg-[#0b0d14]"} ${st.status === "queued" ? "opacity-50" : ""}`}>
+      <div className={`rounded-xl border p-3.5 transition-all duration-300 ${running ? "border-[#ff6b0a]/60 bg-[#ff6b0a0d]" : "border-[#242838] bg-[#0b0d14]"} ${st.status === "queued" ? "opacity-50" : ""}`}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#767c92]">{stage.agent}</div>
             <h4 className="text-[13px] font-semibold text-[#f4f1ea]">{stage.label}</h4>
             <p className="mt-0.5 text-[11.5px] leading-relaxed text-[#a3a8bb]">{st.summary || stage.desc}</p>
           </div>
-          <span className="shrink-0 rounded-md border border-[#242838] bg-[#07080d] px-2 py-0.5 font-mono text-[10px] text-[#c9c5bb]">
-            {running ? `${Math.round(live ?? 0)} ms…` : done ? ms(st.durationMs) || "done" : skipped ? "skipped" : "queued"}
-          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="rounded-md border border-[#242838] bg-[#07080d] px-2 py-0.5 font-mono text-[10px] tabular-nums text-[#c9c5bb]">
+              {running ? `${Math.round(live ?? 0)} ms…` : done ? ms(st.durationMs) || "done" : skipped ? "skipped" : "queued"}
+            </span>
+            {hasDetails && (
+              <button
+                type="button"
+                onClick={() => setExpanded((v) => !v)}
+                aria-expanded={expanded}
+                aria-label={`Toggle details for ${stage.label}`}
+                className="grid h-6 w-6 cursor-pointer place-items-center rounded-md border border-[#242838] bg-[#07080d] text-[#a3a8bb] transition hover:text-[#f4f1ea]"
+              >
+                <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${expanded ? "rotate-180" : ""}`} />
+              </button>
+            )}
+          </div>
         </div>
 
-        {(st.rows?.length || st.items?.length) && (done || skipped) ? (
+        {hasDetails && expanded ? (
           <div className="mt-3 space-y-2 border-t border-[#242838] pt-3">
             {st.rows?.map(([k, v]) => (
               <div key={k} className="flex items-baseline justify-between gap-4 text-[11.5px]">

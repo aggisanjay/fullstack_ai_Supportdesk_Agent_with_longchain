@@ -39,6 +39,7 @@ export function useSupportState() {
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [metricsLoading, setMetricsLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
 
   // modals + forms
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
@@ -62,7 +63,12 @@ export function useSupportState() {
   const loadTickets = async () => {
     setTicketsLoading(true);
     const res = await apiGet<Ticket[]>("/api/support/tickets");
-    if (res.ok && Array.isArray(res.data)) setTickets(res.data);
+    if (res.ok && Array.isArray(res.data)) {
+      setTickets(res.data);
+      setApiError(null);
+    } else if (!res.ok) {
+      setApiError("Unable to load support tickets.");
+    }
     setTicketsLoading(false);
   };
   const loadKb = async () => {
@@ -198,6 +204,18 @@ export function useSupportState() {
     }
   };
 
+  const updateTicketStatus = async (ticketId: string, status: Ticket["status"]) => {
+    setActionLoading(true);
+    const res = await apiPatch<{ id: string; status: Ticket["status"] }>(`/api/support/tickets/${ticketId}`, { status });
+    if (res.ok) {
+      setApiError(null);
+      await Promise.all([loadTickets(), loadAnalytics()]);
+    } else {
+      setApiError("Unable to update ticket status.");
+    }
+    setActionLoading(false);
+  };
+
   const filteredTickets = useMemo(
     () =>
       tickets.filter((t) => {
@@ -219,7 +237,7 @@ export function useSupportState() {
     user, activeTab, setActiveTab, selectedTicketId, setSelectedTicketId,
     tickets, kbArticles, analytics, metrics, providers,
     ticketFilter, setTicketFilter, ticketSearch, setTicketSearch, kbFilter, setKbFilter, kbSearch, setKbSearch,
-    ticketsLoading, kbLoading, analyticsLoading, metricsLoading, actionLoading,
+    ticketsLoading, kbLoading, analyticsLoading, metricsLoading, actionLoading, apiError, setApiError,
     isResetModalOpen, setIsResetModalOpen, resetOption, setResetOption,
     isNewTicketModalOpen, setIsNewTicketModalOpen, newTicketProvider, setNewTicketProvider,
     autoRunAiOnCreate, setAutoRunAiOnCreate, newTicketForm, setNewTicketForm,
@@ -227,7 +245,7 @@ export function useSupportState() {
     deleteConfirmId, setDeleteConfirmId, copiedResponse,
     pipeline, isLiveGenerating, liveElapsedMs, openTicketFromRun, retryRun,
     activeTicket, filteredTickets, filteredKbArticles,
-    handleCopyResponse, handleResetData, handleRegenerateDraft, handleCreateTicket,
+    handleCopyResponse, handleResetData, handleRegenerateDraft, handleCreateTicket, updateTicketStatus,
     openArticleModal, handleSaveArticle, handleDeleteArticle,
     loadTickets, loadKb, loadAnalytics, loadMetrics, loadProviders, refreshAll,
     SAMPLE_PRESETS,
