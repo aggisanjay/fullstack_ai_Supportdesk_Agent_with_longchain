@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import time
 from typing import Any, ClassVar, Literal
+from urllib.parse import urlsplit
 
 from langgraph.graph import END, START, StateGraph
 from typing_extensions import TypedDict
@@ -26,6 +28,14 @@ from app.services.retrieval_service import RetrievalResult, RetrievalService
 from app.services.search_service import SearchService, TavilyResult
 
 logger = logging.getLogger(__name__)
+
+
+def is_web_url(value: str) -> bool:
+    try:
+        url = urlsplit(value)
+        return url.scheme in {"http", "https"} and bool(url.hostname)
+    except ValueError:
+        return False
 
 
 def parse_json_from_llm(text: str) -> dict[str, Any]:
@@ -330,8 +340,10 @@ class SupportAgentGraph:
             steps.append(
                 {
                     "agent": "Knowledge Agent",
-                    "status": "completed",
-                    "output": "No internal knowledge articles matched query.",
+                    "status": status,
+                    "output": "Knowledge lookup failed."
+                    if status == "failed"
+                    else "No internal knowledge articles matched query.",
                 }
             )
 
@@ -373,7 +385,7 @@ class SupportAgentGraph:
         error_msg = None
 
         try:
-            search_results = await self.tools.search_web(query)
+            search_results = [r for r in await self.tools.search_web(query) if is_web_url(r.get("url", ""))]
         except Exception as e:
             status = "failed"
             error_msg = str(e)
@@ -395,8 +407,10 @@ class SupportAgentGraph:
         steps.append(
             {
                 "agent": "Search Agent",
-                "status": "completed",
-                "output": (
+                "status": status,
+                "output": "Web search failed."
+                if status == "failed"
+                else (
                     f"Executed live search for '{query}' ({len(search_results)} URLs retrieved from Tavily, {search_ms}ms)."
                     if search_results
                     else f"Executed live search for '{query}', but returned 0 results ({search_ms}ms)."
@@ -486,12 +500,20 @@ class SupportAgentGraph:
             content = resp.content if isinstance(resp.content, str) else str(resp.content)
             parsed = parse_json_from_llm(content)
 
-            reply_text = str(parsed.get("reply", "")).strip()
-            sources = [str(s) for s in parsed.get("sources", []) if s]
+            reply_text = parsed.get("reply")
+            citations = parsed.get("sources", [])
+            if not isinstance(reply_text, str) or not reply_text.strip():
+                raise ValueError("Missing support reply")
+            if not isinstance(citations, list) or not all(isinstance(url, str) for url in citations):
+                raise ValueError("Invalid support citations")
+            reply_text = reply_text.strip()
+            sources = [url.strip() for url in citations if url.strip()]
             sentiment = str(parsed.get("sentiment", "neutral")).lower()
             if sentiment not in ["positive", "neutral", "frustrated", "critical"]:
                 sentiment = "neutral"
             llm_conf = float(parsed.get("confidenceScore", 0.85))
+            if not math.isfinite(llm_conf) or not 0 <= llm_conf <= 1:
+                raise ValueError("Invalid support confidence")
         except Exception as e:
             logger.warning("LLM synthesis error, building template response: %s", e)
             reply_text = self._build_fallback_reply(
@@ -500,7 +522,10 @@ class SupportAgentGraph:
                 kb_results,
                 search_results,
             )
-            sources = [r["url"] for r in search_results if isinstance(r, dict) and r.get("url")]
+            # The template quotes the first KB article or, failing that, only the first search result.
+            sources = (
+                [search_results[0]["url"]] if not kb_results and search_results and search_results[0].get("url") else []
+            )
             sentiment = (
                 "frustrated"
                 if any(
@@ -567,7 +592,7 @@ class SupportAgentGraph:
         else:
             sections.extend(
                 [
-                    "Our engineering team has received your ticket and is actively reviewing the request.\n",
+                    "I could not verify an answer from the available support information. This needs human review.\n",
                     "### Diagnostic Checklist:",
                     "- Please ensure any relevant error logs or request IDs are captured.\n",
                 ]
@@ -586,33 +611,42 @@ class SupportAgentGraph:
         search_results = state.get("search_results", [])
         llm_conf = state.get("llm_confidence", 0.85)
 
-        # 1. Hybrid Confidence Scoring
-        retrieval_score = 0.35
-        if kb_results:
-            top_kb = max(r.get("score", 0.0) for r in kb_results)
-            retrieval_score = min(1.0, top_kb * 0.95 + 0.1)
-        elif search_results:
-            retrieval_score = 0.82
-        elif not state.get("requires_web_search", False):
-            retrieval_score = 0.88
+        # Search results are candidates. Keep only URLs the draft actually cites, in citation order.
+        valid_urls = {r["url"] for r in search_results if r.get("url") and is_web_url(r["url"])}
+        requested = list(dict.fromkeys(state.get("sources", [])))
+        verified = [url for url in requested if url in valid_urls]
+        rejected = len(requested) - len(verified)
+        grounded_sources = verified[:3]
+        reasons = []
+        if rejected:
+            reasons.append("unverified citation")
+        if state.get("requires_web_search") and not grounded_sources:
+            reasons.append("missing required web citation")
+        elif not kb_results and not grounded_sources:
+            reasons.append("no supporting evidence")
 
+        top_kb = max((r.get("score", 0.0) for r in kb_results), default=0.0)
+        kb_score = min(1.0, top_kb * 0.95 + 0.1) if kb_results else 0.0
+        retrieval_score = max(kb_score, 0.82 if grounded_sources else 0.0)
         blended = round(min(0.98, max(0.2, (0.55 * retrieval_score) + (0.45 * llm_conf))), 2)
+        # A high self-rating must not override an evidence failure.
+        if reasons:
+            blended = min(blended, 0.69)
+        elif blended < 0.70:
+            reasons.append("low confidence")
 
-        top_kb_str = f" (top match: {(kb_results[0].get('score', 0.8) * 100):.0f}%)" if kb_results else ""
-        confidence_breakdown = (
-            f"{len(kb_results)} KB articles matched{top_kb_str}, {len(search_results)} web sources, "
-            f"model confidence: {(llm_conf * 100):.0f}%"
-        )
-
-        # 2. Source citation verification: only keep sources that came from retrieved evidence
-        valid_urls = {r.get("url") for r in search_results if isinstance(r, dict) and r.get("url")}
-        grounded_sources = [s for s in state.get("sources", []) if s in valid_urls]
-        if not grounded_sources and valid_urls:
-            grounded_sources = list(valid_urls)[:3]
-
-        # 3. Escalation determination
         sentiment = state.get("sentiment", "neutral")
-        is_escalated = (blended < 0.70) or (sentiment in ["frustrated", "critical"])
+        if sentiment in {"frustrated", "critical"}:
+            reasons.append(f"{sentiment} sentiment")
+        is_escalated = bool(reasons)
+        top_kb_str = f" (top match {top_kb:.0%})" if kb_results else ""
+        confidence_breakdown = (
+            f"{len(kb_results)} KB articles matched{top_kb_str}, {len(grounded_sources)} verified web citations, "
+            f"model confidence {llm_conf:.0%}."
+        )
+        if reasons:
+            confidence_breakdown += " Human review needed for " + ", ".join(reasons) + "."
+
         escalation = None
         if is_escalated:
             escalation = {
@@ -646,6 +680,13 @@ class SupportAgentGraph:
             "isTokenCountEstimated": True,
             "costUsd": cost_usd,
             "formattedCost": formatted_cost,
+            "citationCheck": {"accepted": len(grounded_sources), "rejected": rejected},
+            "escalationReasons": reasons,
+            # Do not persist raw tool errors, customer queries or internal service details.
+            "toolExecutions": [
+                {key: tool[key] for key in ("tool", "status", "durationMs", "resultCount")}
+                for tool in state.get("tool_executions", [])
+            ],
             "latencies": {
                 "totalMs": total_ms,
                 "intentMs": state.get("intent_ms", 0.0),
@@ -654,6 +695,8 @@ class SupportAgentGraph:
                 "modelMs": state.get("model_ms", 0.0),
             },
         }
+
+        tool_status = {tool["tool"]: tool["status"] for tool in telemetry["toolExecutions"]}
 
         # 5. Timeline steps matching the 6-stage wire contract
         steps = [
@@ -681,7 +724,7 @@ class SupportAgentGraph:
                 "id": f"step_kb_{int(time.time() * 1000) + 2}",
                 "name": "Knowledge Base Vector Search",
                 "stage": "kb_retrieval",
-                "status": "completed" if kb_results else "skipped",
+                "status": tool_status.get("search_knowledge_base", "skipped"),
                 "agent": "Knowledge Agent",
                 "durationMs": state.get("kb_ms", 0.0),
                 "timestamp": telemetry["timestamp"],
@@ -691,13 +734,13 @@ class SupportAgentGraph:
                 "id": f"step_search_{int(time.time() * 1000) + 3}",
                 "name": "Web Search Grounding",
                 "stage": "web_search",
-                "status": "completed" if search_results else "skipped",
+                "status": tool_status.get("search_web", "skipped"),
                 "agent": "Search Agent",
                 "durationMs": state.get("search_ms", 0.0),
                 "timestamp": telemetry["timestamp"],
                 "summary": (
                     f"Live search retrieved {len(search_results)} source URL(s) from Tavily ({state.get('search_ms', 0.0)}ms)."
-                    if search_results
+                    if "search_web" in tool_status
                     else f"Skipped external web search: {state.get('search_reasoning', '')}"
                 ),
             },
@@ -737,7 +780,7 @@ class SupportAgentGraph:
         return {
             "blended_confidence": blended,
             "confidence_breakdown": confidence_breakdown,
-            "sources": grounded_sources[:3],
+            "sources": grounded_sources,
             "escalation": escalation,
             "telemetry": telemetry,
             "detailed_steps": steps,

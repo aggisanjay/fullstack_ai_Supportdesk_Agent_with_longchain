@@ -15,7 +15,7 @@ def mock_services():
     mock_llm = MagicMock(spec=LLMService)
     mock_chat = AsyncMock()
     mock_chat.ainvoke.return_value = MagicMock(
-        content='{"reply": "To configure redirect URI in Scalekit, visit the dashboard.", "sources": ["https://scalekit.com/docs"], "sentiment": "neutral", "confidenceScore": 0.95}'
+        content='{"reply": "To configure redirect URI in Scalekit, visit the dashboard.", "sources": [], "sentiment": "neutral", "confidenceScore": 0.95}'
     )
     mock_chat.model_name = "test-gemini-flash"
     mock_llm.get_model_with_fallback.return_value = (mock_chat, "gemini")
@@ -61,10 +61,8 @@ async def test_langgraph_compilation_and_execution(mock_services) -> None:
     assert "Response Agent" in agents_executed
 
     # 4. Verify registered tool execution tracking
-    tool_runs = [t["tool"] for t in result_state.telemetry.get("tool_executions", [])] or [
-        s["agent"] for s in result_state.workflow_steps
-    ]
-    assert len(tool_runs) > 0
+    tool_runs = [t["tool"] for t in result_state.telemetry["toolExecutions"]]
+    assert tool_runs == ["search_knowledge_base"]
 
     # 5. High-confidence KB match (0.92) should skip external web search via conditional edge
     assert mock_search.search.call_count == 0
@@ -79,6 +77,12 @@ async def test_langgraph_compilation_and_execution(mock_services) -> None:
 async def test_langgraph_conditional_routing_to_web_search(mock_services) -> None:
     mock_llm, mock_retrieval, mock_search = mock_services
 
+    # The response must cite the result explicitly.
+    model, _ = mock_llm.get_model_with_fallback("gemini")
+    model.ainvoke.return_value.content = (
+        '{"reply": "Verify the redirect URI.", "sources": ["https://scalekit.com/docs/troubleshooting"], '
+        '"sentiment": "neutral", "confidenceScore": 0.95}'
+    )
     # Empty KB match: should conditionally route to web search tool
     mock_retrieval.retrieve_relevant_articles.return_value = []
     mock_search.search.return_value = [
@@ -101,7 +105,7 @@ async def test_langgraph_conditional_routing_to_web_search(mock_services) -> Non
     # Should execute web search tool
     assert mock_search.search.call_count == 1
     assert any(step["agent"] == "Search Agent" for step in result_state.workflow_steps)
-    assert len(result_state.draft.sources) > 0
+    assert result_state.draft.sources == ["https://scalekit.com/docs/troubleshooting"]
 
 
 @pytest.mark.asyncio
@@ -121,5 +125,7 @@ async def test_langgraph_tool_failure_recorded_accurately(mock_services) -> None
         db=MagicMock(),
     )
 
+    assert result_state.escalation is not None
+    assert result_state.telemetry["toolExecutions"][0]["status"] == "failed"
     assert result_state.draft is not None
     assert len(result_state.draft.reply) > 0
