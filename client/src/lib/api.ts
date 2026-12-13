@@ -1,4 +1,4 @@
-export const BACKEND_URL = import.meta.env.VITE_BACKEND_URL;
+export const BACKEND_URL = (import.meta.env.VITE_BACKEND_URL || "").trim().replace(/\/+$/, "");
 
 export type ApiResponse<TData = unknown> = {
   ok: boolean;

@@ -9,7 +9,8 @@ import AnalyticsPage from "./features/support/pages/AnalyticsPage";
 import DiagnosticsPage from "./features/support/pages/DiagnosticsPage";
 import LandingPage from "./pages/landing";
 import Login from "./pages/login";
-import { AuthGate, useAuth } from "./context/auth";
+import { AuthGate } from "./context/AuthProvider";
+import { useAuth } from "./context/auth";
 import AppLoadingScreen from "./components/common/AppLoadingScreen";
 
 export default function App() {

@@ -4,18 +4,21 @@ Authentication endpoints with authentic Scalekit OAuth and dev testing.
 
 from __future__ import annotations
 
+import json
 import logging
 import random
 import secrets
 import string
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Request, Response
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import Settings, get_settings
-from app.core.exceptions import AppError, ForbiddenError, UnauthorizedError
+from app.core.exceptions import ForbiddenError, UnauthorizedError
 from app.core.security import (
     SessionUser,
     _cookie_options,
@@ -70,42 +73,92 @@ def require_admin(user: SessionUser = Depends(require_auth)) -> SessionUser:
     return user
 
 
-@router.get("/login")
-async def login(request: Request, settings: Settings = Depends(get_settings)) -> Any:
-    """Redirect user directly to the authentic Scalekit OAuth authorization URL."""
-    state = secrets.token_hex(16)
-    redirect_uri = f"{settings.backend_url}/auth/callback"
-    opts = _cookie_options(settings, request=request)
+def _setting(value: str) -> str:
+    """Ignore surrounding whitespace and one pair of quotes pasted into a hosting dashboard."""
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+        return value[1:-1].strip()
+    return value
 
-    if ScalekitClient and settings.scalekit_client_id and settings.scalekit_client_secret:
-        try:
-            client = ScalekitClient(
-                env_url=settings.scalekit_environment_url,
-                client_id=settings.scalekit_client_id,
-                client_secret=settings.scalekit_client_secret,
-            )
-            options = AuthorizationUrlOptions()
-            options.state = state
-            options.prompt = "login"
-            auth_url = client.get_authorization_url(redirect_uri=redirect_uri, options=options)
 
-            res = RedirectResponse(url=auth_url, status_code=302)
-            res.set_cookie("sp_oauth_state", state, max_age=1200, **opts)
-            return res
-        except Exception as e:
-            logger.warning("Scalekit client error: %s", e)
+def _callback_url(settings: Settings) -> str:
+    return _setting(settings.backend_url).rstrip("/") + "/auth/callback"
 
-    if settings.scalekit_environment_url and settings.scalekit_client_id:
-        auth_url = (
-            f"{settings.scalekit_environment_url}/oauth/authorize?"
-            f"response_type=code&client_id={settings.scalekit_client_id}&"
-            f"redirect_uri={redirect_uri}&scope=openid+profile+email&state={state}&prompt=login"
+
+def _oauth_client(settings: Settings) -> Any:
+    env_url = _setting(settings.scalekit_environment_url).rstrip("/")
+    client_id = _setting(settings.scalekit_client_id)
+    secret = _setting(settings.scalekit_client_secret)
+    origin = urlsplit(env_url)
+    if (
+        not ScalekitClient
+        or origin.scheme != "https"
+        or not origin.hostname
+        or origin.username is not None
+        or origin.path
+        or origin.query
+        or origin.fragment
+        or origin.hostname == "your-domain.scalekit.dev"
+        or client_id in {"", "skc_your_client_id", "your_scalekit_client_id"}
+        or secret in {"", "your_scalekit_client_secret"}
+    ):
+        raise ValueError("Incomplete Scalekit configuration")
+    # The SDK authenticates the application during construction. A rejected
+    # client cannot complete a login, even if an authorize URL can be built.
+    return ScalekitClient(env_url=env_url, client_id=client_id, client_secret=secret)
+
+
+def _invalid_client(exc: Exception) -> bool:
+    # The Python SDK wraps a requests.Response in its server exception.
+    response = getattr(exc, "response", None)
+    if response is None and exc.args:
+        response = exc.args[0]
+    try:
+        return response.json().get("error") == "invalid_client"
+    except (ValueError, AttributeError, TypeError):
+        return False
+
+
+def _sso_unavailable(request: Request, exc: Exception) -> Response:
+    if _invalid_client(exc):
+        logger.error("Scalekit invalid_client. Check the environment URL, client ID and active secret together.")
+    else:
+        logger.error(
+            "Scalekit sign-in unavailable (%s). Check server configuration and provider health.", type(exc).__name__
         )
-        res = RedirectResponse(url=auth_url, status_code=302)
-        res.set_cookie("sp_oauth_state", state, max_age=1200, **opts)
-        return res
+    message = "Workspace sign-in is unavailable. Ask your administrator to check the Scalekit configuration."
+    if "text/html" not in request.headers.get("accept", ""):
+        return JSONResponse({"error": message, "detail": None}, status_code=503, headers={"Cache-Control": "no-store"})
+    return HTMLResponse(
+        '<!doctype html><html lang="en"><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        "<title>SupportDesk · Sign-in unavailable</title>"
+        '<body style="background:#090a0e;color:#faf5ef;font:16px/1.6 system-ui;padding:8%">'
+        '<strong style="color:#ff935e">SupportDesk AI</strong><h1>Sign-in unavailable</h1>'
+        "<p>We couldn’t connect to your workspace’s sign-in service. Ask your administrator to check "
+        "the Scalekit configuration, then try again.</p>"
+        '<a href="/auth/login" style="color:#ff935e">Start a new sign-in</a></body></html>',
+        status_code=503,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
 
-    raise AppError("Scalekit OAuth is not configured on this server", status_code=503)
+
+@router.get("/login")
+async def login(request: Request, settings: Settings = Depends(get_settings)) -> Response:
+    """Set state and redirect only after the application authenticates with Scalekit."""
+    state = secrets.token_hex(16)
+    try:
+        client = await run_in_threadpool(_oauth_client, settings)
+        options = AuthorizationUrlOptions()
+        options.state = state
+        options.prompt = "login"
+        auth_url = client.get_authorization_url(redirect_uri=_callback_url(settings), options=options)
+    except Exception as exc:
+        return _sso_unavailable(request, exc)
+
+    res = RedirectResponse(url=auth_url, status_code=302, headers={"Cache-Control": "no-store"})
+    res.set_cookie("sp_oauth_state", state, max_age=1200, **_cookie_options(settings, request=request))
+    return res
 
 
 @router.get("/callback")
@@ -116,39 +169,33 @@ async def callback(
     state: str | None = None,
     error: str | None = None,
     settings: Settings = Depends(get_settings),
-) -> HTMLResponse:
-    frontend_target = settings.frontend_url.rstrip("/")
+) -> Response:
+    frontend_target = _setting(settings.frontend_url.split(",")[0]).rstrip("/")
     if error:
-        raise UnauthorizedError(f"OAuth error from provider: {error}")
+        raise UnauthorizedError("Sign-in was declined. Start a new sign-in to try again.")
 
     # 1. State validation: state parameter MUST match the stored state in cookie
     stored_state = request.cookies.get("sp_oauth_state")
     if not stored_state or not state or stored_state != state:
-        logger.warning(
-            "OAuth state mismatch or missing: incoming state=%s, stored_state=%s",
-            state,
-            stored_state,
-        )
+        logger.warning("OAuth state mismatch or missing")
         raise UnauthorizedError("OAuth state validation failed: missing or mismatched state parameter")
 
     # 2. Authorization code validation
     if not code:
         raise UnauthorizedError("Missing OAuth authorization code")
 
-    # 3. Scalekit authentication verification
-    if not (ScalekitClient and settings.scalekit_client_id and settings.scalekit_client_secret):
-        logger.error("Scalekit credentials are not configured on this server")
-        raise UnauthorizedError("Authentication provider is not configured")
+    try:
+        client = await run_in_threadpool(_oauth_client, settings)
+    except Exception as exc:
+        return _sso_unavailable(request, exc)
 
     try:
-        client = ScalekitClient(
-            env_url=settings.scalekit_environment_url,
-            client_id=settings.scalekit_client_id,
-            client_secret=settings.scalekit_client_secret,
+        auth_res = await run_in_threadpool(
+            client.authenticate_with_code,
+            code=code,
+            redirect_uri=_callback_url(settings),
+            options=CodeAuthenticationOptions(),
         )
-        redirect_uri = f"{settings.backend_url}/auth/callback"
-        options = CodeAuthenticationOptions() if CodeAuthenticationOptions else None
-        auth_res = client.authenticate_with_code(code=code, redirect_uri=redirect_uri, options=options)
 
         u_dict = auth_res.get("user") if isinstance(auth_res, dict) else getattr(auth_res, "user", None)
         if not u_dict:
@@ -180,13 +227,17 @@ async def callback(
                 u_role = settings.default_user_role
 
         user_info = SessionUser(id=u_id, email=u_email, name=u_name, role=u_role)
-        logger.info("Authenticated Scalekit user: %s <%s> (role=%s, id=%s)", u_name, u_email, u_role, u_id)
+        logger.info("Authenticated Scalekit session")
     except UnauthorizedError:
         raise
-    except Exception as e:
-        logger.error("Scalekit authenticate_with_code error: %s", e)
-        raise UnauthorizedError(f"OAuth code verification failed: {e}")
+    except Exception as exc:
+        if _invalid_client(exc):
+            return _sso_unavailable(request, exc)
+        logger.warning("Scalekit code exchange failed (%s)", type(exc).__name__)
+        raise UnauthorizedError("Sign-in could not be completed. Please start a new sign-in.") from None
 
+    # Only the configured frontend may receive the popup notification.
+    frontend_json = json.dumps(frontend_target).replace("<", "\\u003c")
     html_content = f"""
     <!DOCTYPE html>
     <html>
@@ -206,21 +257,21 @@ async def callback(
         <script>
           try {{
             if (window.opener && !window.opener.closed) {{
-              window.opener.postMessage({{ type: "SCALEKIT_AUTH_SUCCESS" }}, "*");
+              window.opener.postMessage({{ type: "SCALEKIT_AUTH_SUCCESS" }}, {frontend_json});
               setTimeout(() => {{
                 try {{ window.close(); }} catch(e) {{}}
               }}, 150);
             }} else {{
-              window.location.href = "{frontend_target}/support";
+              window.location.href = {frontend_json} + "/support";
             }}
           }} catch(e) {{
-            window.location.href = "{frontend_target}/support";
+            window.location.href = {frontend_json} + "/support";
           }}
         </script>
       </body>
     </html>
     """
-    res = HTMLResponse(content=html_content)
+    res = HTMLResponse(content=html_content, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
     res.headers["Cross-Origin-Opener-Policy"] = "unsafe-none"
     res.headers["Cross-Origin-Embedder-Policy"] = "unsafe-none"
     set_session_cookie(res, user_info, settings, request=request)
