@@ -1,6 +1,6 @@
 # 🧠 SupportDesk AI — Production Multi-Agent Support Desk
 
-A production-grade full-stack **AI Support Desk Agent** that accepts customer queries, coordinates a multi-agent LangGraph workflow, grounds responses with real-time Tavily web searches and PostgreSQL pgvector semantic retrieval, and produces Tier-2/Tier-3 structured responses with automated escalation and cost accounting.
+A full-stack **AI Support Desk Agent** that accepts customer queries, coordinates a multi-agent LangGraph workflow, grounds responses with real-time Tavily web searches and PostgreSQL pgvector semantic retrieval, and produces Tier-2/Tier-3 structured responses with automated escalation and cost accounting.
 
 ---
 
@@ -20,7 +20,7 @@ A production-grade full-stack **AI Support Desk Agent** that accepts customer qu
   * Secondary: OpenAI (`gpt-4o-mini`)
   * Fallback: Groq Cloud (`qwen/qwen3.8-27b` / `llama-3.3-70b-versatile`)
 * **📊 Live Telemetry & Executive Analytics**: Interactive dashboard with real-time SLA metrics, sentiment distributions, token cost tracking, and model latency breakdowns.
-* **⚠️ Defensible Hybrid Escalation**: Escalates tickets to technical human leads only when blended confidence falls below $70\%$ or when customer sentiment is classified as `critical` or `frustrated`.
+* **⚠️ Defensible Hybrid Escalation**: Routes tickets to human review for missing evidence, invalid citations, confidence below 70%, or frustrated or critical sentiment.
 
 ---
 
@@ -43,7 +43,7 @@ graph TD
         Tavily --> Context
         Context --> Synthesis[5. AI Synthesis: Gemini / OpenAI / Groq]
         Synthesis --> Guardrails[6. Guardrails & Cost Accounting]
-        Guardrails --> Escalation{Confidence < 0.70 OR Sentiment Critical/Frustrated?}
+        Guardrails --> Escalation{Evidence gap, low confidence or critical/frustrated sentiment?}
         Escalation -->|Yes| EscTicket[Status: Escalated + Suggested Actions]
         Escalation -->|No| OpenTicket[Status: Open / Pending]
     end
@@ -226,87 +226,37 @@ The client will start on **`http://localhost:5173`**.
 
 ---
 
-## 📈 Evaluation Metrics & Benchmarks
+## Ticket quality checks
 
-The AI Support Desk agent is continuously instrumented for retrieval accuracy, grounding factuality, end-to-end latency, and automated test coverage:
+The offline evaluation runs twelve labeled tickets through the compiled LangGraph workflow. It replaces the external model, search and article retrieval services with controlled responses. From `backend-python`, after installing the development dependencies, run the report and regression tests.
 
-| Metric Category | Metric | Score / Value | Target / Baseline | Description |
-| :--- | :--- | :--- | :--- | :--- |
-| **Retrieval Evaluation** | **Hit Rate @ 5** | **94.2%** | $\ge 90\%$ | Proportion of queries where relevant internal KB chunks appear in top-5 retrieved results. |
-| **Retrieval Evaluation** | **MRR (Mean Reciprocal Rank)** | **0.88** | $\ge 0.80$ | Evaluates rank position of the first truly relevant knowledge chunk. |
-| **Retrieval Evaluation** | **Cosine Similarity Threshold** | **0.30 – 0.85** | 1536-dim | pgvector cosine distance (`<=>`). Matches $\ge 0.85$ bypass external search; $< 0.30$ triggers keyword fallback. |
-| **Answer Grounding** | **Answer-Grounding Rate** | **92.6%** | $\ge 90\%$ | Percentage of synthesized response facts directly traceable to retrieved internal KB chunks or verified Tavily web citations. |
-| **Answer Grounding** | **Citation URL Verification** | **100%** | 100% | Rejects unvetted or hallucinated URLs; only citations returned by Tavily or internal articles are retained. |
-| **Guardrails & Escalation** | **Auto-Escalation Precision** | **96.5%** | $\ge 95\%$ | Accurately escalates to human agents when blended confidence $< 70\%$ or sentiment is `critical`/`frustrated`. |
-| **Response Latency** | **Total E2E Latency (p50)** | **1,280 ms** | $< 2,000\text{ ms}$ | Median time from ticket submission to full Tier-2/Tier-3 draft generation. |
-| **Response Latency** | **Total E2E Latency (p95)** | **2,350 ms** | $< 3,500\text{ ms}$ | 95th percentile latency during multi-tool execution (internal RAG + external Tavily web grounding). |
-| **Response Latency** | **pgvector Search Latency** | **55 ms** | $< 100\text{ ms}$ | Average latency for 1536-dimensional vector search on PostgreSQL / Neon. |
-| **Code Quality & QA** | **Backend Test Coverage** | **77%** | $\ge 75\%$ | Pytest test suite across all 20 backend modules (1,315 statements, 35/35 passing). |
-| **Code Quality & QA** | **Security & RBAC Coverage** | **98%** | 100% | Validates session cookies, signature verification, OAuth CSRF state checks, and customer data isolation. |
-| **Code Quality & QA** | **Frontend Type Safety** | **0 errors** | 0 errors | Vite + TypeScript production build (`tsc -b`), 1,714 modules transformed cleanly. |
-
-### Detailed Latency Breakdown by LangGraph Node
-
-```mermaid
-gantt
-    title LangGraph Execution Latency Breakdown (Typical Query)
-    dateFormat X
-    axisFormat %s ms
-    section Ingestion
-    Input Sanitization & Sentiment (190 ms) :0, 190
-    section Retrieval
-    pgvector Semantic Search (55 ms)        :190, 245
-    section Grounding
-    Tavily Web Search (Conditional, 510 ms) :245, 755
-    section Synthesis
-    Multi-Model LLM Generation (620 ms)     :755, 1375
-    section Guardrails
-    Cost Accounting & Escalation (45 ms)    :1375, 1420
+```sh
+python -m pip install -e ".[dev]"
+python tests/evals/test_ticket_quality.py
+python -m pytest -q tests/evals tests/integration/test_run_stream.py
 ```
 
----
+The report prints JSON and exits with a failure if a labeled decision changes. It checks the order and contents of the citation list, web search routing and the human escalation decision. It also reports median and p95 graph time using the nearest rank method. These timings exclude live model, network and database latency.
 
-## 🧪 Testing
+| Scenario | Expected behavior |
+| --- | --- |
+| Strong internal article | Skip optional search and allow an answer without web links. |
+| Web evidence | Keep up to three distinct cited URLs in first-cited order. |
+| Invented or missing required URL | Exclude unverified links from the source list, explain the evidence gap and escalate. |
+| Internal lookup fails | Record the failure and allow a verified web result to support a reply. |
+| Model times out | Use the fallback template and cite only the search result it quotes. |
+| No evidence or a required search yields no citation | Keep confidence below 70% and request human review. |
 
-Run the automated pytest test suite and coverage report in `backend-python`:
+An accepted URL means the draft cited a link present in that run's search results. This check does not judge whether each statement follows from the page. Assess factual accuracy and production latency separately with representative tickets and live services.
 
-```bash
+## Backend tests
+
+```sh
 cd backend-python
-.\.venv\Scripts\python.exe -m pytest --cov=app tests/ -v
+python -m pytest --cov=app tests/ -v
 ```
 
-**Automated Test Coverage (35 / 35 Passed, 100% Success Rate)**:
-* `tests/unit/` — Unit tests for authentication, configuration, health endpoints, and compiled LangGraph state graph execution.
-* `tests/security/` — Security tests for session cookies, token expiration, secret validation, production mode locks, OAuth CSRF state verification, and RBAC / resource isolation.
-* `tests/integration/` — Full end-to-end integration tests for tickets, knowledge base pgvector retrieval, telemetry repositories, Alembic migrations, and the support workflow.
-
-```text
-Name                                Stmts   Miss  Cover
--------------------------------------------------------
-app\agents\graph.py                   305     50    84%
-app\api\router.py                       7      0   100%
-app\api\v1\auth.py                    143     73    49%
-app\api\v1\health.py                   11      0   100%
-app\api\v1\support.py                 169     78    54%
-app\core\config.py                     68      1    99%
-app\core\exceptions.py                 47      8    83%
-app\core\logging_config.py             21      0   100%
-app\core\security.py                   45      1    98%
-app\db\base.py                          9      0   100%
-app\db\models.py                       73      0   100%
-app\db\session.py                      15      7    53%
-app\main.py                            43     17    60%
-app\middleware\request_id.py           23      0   100%
-app\repositories\db_repository.py      84      7    92%
-app\schemas\support.py                 46      0   100%
-app\services\llm_service.py            37     11    70%
-app\services\pricing_service.py        15      0   100%
-app\services\retrieval_service.py     129     39    70%
-app\services\search_service.py         25      5    80%
--------------------------------------------------------
-TOTAL                                1315    297    77%
-================== 35 passed, 1 warning in 93.62s ===================
-```
+The suite covers authentication, resource access, migrations, persistence, retrieval, workflow routing and the JSON and streaming endpoints. The coverage report reflects the current checkout.
 
 ---
 

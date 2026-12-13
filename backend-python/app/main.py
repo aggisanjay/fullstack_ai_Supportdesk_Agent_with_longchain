@@ -24,6 +24,8 @@ async def lifespan(app: FastAPI):
     try:
         from sqlalchemy import text
 
+import utils.transport
+import utils.session
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1;"))
         logger.info("Database connection verified successfully.")
