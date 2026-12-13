@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Lenis from "lenis";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Menu, X } from "lucide-react";
 import { useAuth } from "@/context/auth";
 import AuthModal from "@/components/common/AuthModal";
 import StageSection from "@/components/landing/StageSection";
@@ -24,16 +24,34 @@ export default function LandingPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [authOpen, setAuthOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const menu = useRef<HTMLButtonElement>(null);
   const [scrolled, setScrolled] = useState(false);
   const lenis = useRef<Lenis | null>(null);
 
-  const primary = () => (user ? navigate("/support") : setAuthOpen(true));
-  const scrollToY = (y: number) => (lenis.current ? lenis.current.scrollTo(y, { duration: 1.6 }) : window.scrollTo({ top: y, behavior: "smooth" }));
-  const go = (id: string) => {
-    const el = document.getElementById(id);
-    if (el) scrollToY(el.getBoundingClientRect().top + window.scrollY - 24);
+  const primary = () => {
+    setExpanded(false);
+    if (user) navigate("/support");
+    else setAuthOpen(true);
   };
-  const seeHow = (el: HTMLElement) => scrollToY(el.getBoundingClientRect().top + window.scrollY + (el.offsetHeight - window.innerHeight) * 0.26);
+  const scrollToY = (y: number) => (lenis.current ? lenis.current.scrollTo(y, { duration: 1.6 }) : window.scrollTo({ top: y, behavior: "instant" }));
+  const go = (id: string) => {
+    setExpanded(false);
+    const el = document.getElementById(id);
+    if (el) scrollToY(el.getBoundingClientRect().top + window.scrollY - 68);
+  };
+
+  useEffect(() => {
+    if (!expanded) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setExpanded(false);
+        menu.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", close);
+    return () => document.removeEventListener("keydown", close);
+  }, [expanded]);
 
   useEffect(() => {
     document.documentElement.classList.add("sd-on");
@@ -62,8 +80,12 @@ export default function LandingPage() {
   return (
     <div className="sd">
       <nav className={`sd-nav ${scrolled ? "is-scrolled" : ""}`} aria-label="Primary">
-        <button className="sd-brand" onClick={() => scrollToY(0)}><Mark /> SupportDesk<span>AI</span></button>
-        <div className="sd-links">
+        <button className="sd-brand" onClick={() => { setExpanded(false); scrollToY(0); }}><Mark /> SupportDesk<span>AI</span></button>
+        <button ref={menu} className="sd-toggle" aria-label={expanded ? "Close navigation" : "Open navigation"}
+          aria-expanded={expanded} aria-controls="sd-links" onClick={() => setExpanded(!expanded)}>
+          {expanded ? <X size={21} /> : <Menu size={21} />}
+        </button>
+        <div id="sd-links" className="sd-links" data-open={expanded}>
           <button onClick={() => go("method")}>How it works</button>
           <button onClick={() => go("product")}>Product</button>
           <button onClick={() => go("stack")}>Stack</button>
@@ -73,7 +95,7 @@ export default function LandingPage() {
       </nav>
 
       <main>
-        <StageSection signedIn={!!user} onPrimary={primary} onSeeHow={seeHow} />
+        <StageSection signedIn={!!user} onPrimary={primary} onSeeHow={() => go("method")} />
         <Manifesto />
         <Bento />
         <Stack />
