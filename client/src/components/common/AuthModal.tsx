@@ -26,6 +26,9 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
       setLoading(false);
       onClose();
       navigate("/support");
+    }, (message) => {
+      setLoading(false);
+      setError(message);
     });
   };
 
@@ -57,11 +60,7 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
       // Fallback
     }
 
-    loginWithPopup(() => {
-      setLoading(false);
-      onClose();
-      navigate("/support");
-    });
+    handleScalekitLogin();
   };
 
   const handleDemoLogin = async () => {
@@ -86,11 +85,7 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
       // Fallback
     }
 
-    loginWithPopup(() => {
-      setLoading(false);
-      onClose();
-      navigate("/support");
-    });
+    handleScalekitLogin();
   };
 
   return (
@@ -138,7 +133,7 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
         </div>
 
         {error && (
-          <div className="p-3 bg-[#ff4d3d1f] border border-[#ff4d3d40] rounded-xl text-xs text-[#ff8a7e] font-medium">
+          <div role="alert" className="p-3 bg-[#ff4d3d1f] border border-[#ff4d3d40] rounded-xl text-xs text-[#ff8a7e] font-medium">
             {error}
           </div>
         )}
@@ -160,49 +155,53 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
             )}
           </Button>
 
-          <div className="relative flex py-2 items-center">
-            <div className="flex-grow border-t border-[#242838]" />
-            <span className="flex-shrink mx-3 text-[10px] font-mono uppercase tracking-wider text-[#767c92]">
-              OR WORK EMAIL
-            </span>
-            <div className="flex-grow border-t border-[#242838]" />
-          </div>
+          {import.meta.env.DEV && (
+            <>
+              <div className="relative flex py-2 items-center">
+                <div className="flex-grow border-t border-[#242838]" />
+                <span className="flex-shrink mx-3 text-[10px] font-mono uppercase tracking-wider text-[#767c92]">
+                  LOCAL TEST EMAIL
+                </span>
+                <div className="flex-grow border-t border-[#242838]" />
+              </div>
 
-          {/* Email form */}
-          <form onSubmit={handleEmailLogin} className="space-y-3">
-            <div className="relative">
-              <Mail className="absolute left-3.5 top-3.5 h-4 w-4 text-[#767c92]" />
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@company.com"
-                className="w-full saas-input rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-[#f4f1ea] placeholder:text-[#767c92]"
-              />
-            </div>
+              {/* Email form */}
+              <form onSubmit={handleEmailLogin} className="space-y-3">
+                <div className="relative">
+                  <Mail className="absolute left-3.5 top-3.5 h-4 w-4 text-[#767c92]" />
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="name@company.com"
+                    className="w-full saas-input rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-[#f4f1ea] placeholder:text-[#767c92]"
+                  />
+                </div>
 
-            <Button
-              type="submit"
-              variant="outline"
-              disabled={loading || !email.trim()}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-semibold"
-            >
-              <span>Continue with Email</span>
-              <ArrowRight className="h-3.5 w-3.5 text-[#a3a8bb]" />
-            </Button>
-          </form>
-        </div>
+                <Button
+                  type="submit"
+                  variant="outline"
+                  disabled={loading || !email.trim()}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-semibold"
+                >
+                  <span>Continue with Email</span>
+                  <ArrowRight className="h-3.5 w-3.5 text-[#a3a8bb]" />
+                </Button>
+              </form>
 
-        {/* Fast Developer / Demo Access */}
-        <div className="pt-2 border-t border-[#242838] text-center">
-          <button
-            onClick={handleDemoLogin}
-            disabled={loading}
-            className="text-[11px] font-semibold text-[#FF6B0A] hover:text-[#E85B00] transition inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-[#FF6B0A]" />
-            <span>Fast 1-Click Access (Instant Demo Session)</span>
-          </button>
+              {/* Development only */}
+              <div className="pt-2 border-t border-[#242838] text-center">
+                <button
+                  onClick={handleDemoLogin}
+                  disabled={loading}
+                  className="text-[11px] font-semibold text-[#FF6B0A] hover:text-[#E85B00] transition inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-[#FF6B0A]" />
+                  <span>Fast 1-Click Access (Instant Demo Session)</span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
 
       </div>

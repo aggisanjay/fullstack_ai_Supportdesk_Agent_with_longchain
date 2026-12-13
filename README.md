@@ -139,6 +139,15 @@ RETRIEVAL_TOP_K=5
 SIMILARITY_THRESHOLD=0.3
 ```
 
+### Troubleshooting Scalekit sign-in on Render
+
+If Render logs show `invalid_client`, Scalekit rejected the application credentials. The SDK authenticates the client before the user signs in. A failed client check stops the redirect and returns HTTP 503. An invalid or expired user authorization code returns HTTP 401.
+
+1. In [Scalekit](https://app.scalekit.com), choose the environment for this deployment. Under **Developers → Settings → API Credentials**, copy the environment URL and client ID. Use a current secret from the same environment. Generate a new secret if the original value is unavailable.
+2. Open the backend web service in [Render](https://dashboard.render.com). Under **Environment**, update `SCALEKIT_ENVIRONMENT_URL`, `SCALEKIT_CLIENT_ID` and `SCALEKIT_CLIENT_SECRET` together. Keep secrets out of the frontend, Git and logs.
+3. Set `BACKEND_URL` to the public API origin and `FRONTEND_URL` to the browser app origin. Register the exact `<BACKEND_URL>/auth/callback` URL under Scalekit’s allowed callbacks. The frontend uses `VITE_BACKEND_URL` for the same API origin.
+4. Choose **Save and deploy**. When the new version is live, start a fresh sign-in. Check that `/auth/login` redirects to Scalekit and `/auth/me` returns 200 after the callback. Retire an old secret only after verifying all services using it.
+
 ### Frontend Configuration (`client/.env`)
 
 ```env
