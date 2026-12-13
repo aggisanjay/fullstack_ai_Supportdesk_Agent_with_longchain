@@ -35,6 +35,15 @@ export interface StepDetail {
 }
 
 export interface TicketTelemetry {
+  // Older tickets predate citation checks and individual tool records.
+  citationCheck?: { accepted: number; rejected: number };
+  escalationReasons?: string[];
+  toolExecutions?: Array<{
+    tool: string;
+    status: string;
+    durationMs: number;
+    resultCount: number;
+  }>;
   requestId: string;
   timestamp: string;
   provider: string;

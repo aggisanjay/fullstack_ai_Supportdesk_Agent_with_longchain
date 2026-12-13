@@ -22,7 +22,7 @@ export function Reveal({ children, delay = 0, className = "" }: { children: Reac
 }
 
 /* ------------------------------ manifesto ------------------------------ */
-const WORDS = "Most help desks hand you a draft and ask you to trust it. SupportDesk shows the runbook it came from, the model that wrote it, and what it cost.".split(" ");
+const WORDS = "Before you send a reply, check what the agent found, which links it cited and why it asked for help.".split(" ");
 
 export function Manifesto() {
   const ref = useRef<HTMLDivElement>(null);
@@ -98,7 +98,7 @@ function FailoverDemo() {
       <p className="sd-demo-out">
         {answered ? <>Answered by <b>{answered.model}</b>{answered.id !== "gemini" && <> · fallback recorded on the ticket</>}</> : <>All providers down. The run fails and the error is shown.</>}
       </p>
-      <p className="sd-hint">Click a provider to take it down.</p>
+      <p className="sd-hint">Select a provider to see how the fallback order changes.</p>
     </div>
   );
 }
@@ -145,16 +145,14 @@ function CostDemo() {
   );
 }
 
-function CiteDemo() {
+function EvidenceGuide() {
   return (
-    <div className="sd-demo sd-draft">
-      <p className="sd-draft-h">Draft reply · TKT-1047</p>
-      <p>Hi Alice, this error means the callback URL sent to the provider is not on your allow list.<sup>[1]</sup> Add the exact URL, including the trailing path, under your app's redirect settings.<sup>[2]</sup></p>
-      <ol>
-        <li><b>[1]</b> OAuth redirect URIs <span>kb-0142 · cosine 0.91</span></li>
-        <li><b>[2]</b> Registering callback URLs <span>kb-0142 · cosine 0.88</span></li>
-      </ol>
-    </div>
+    <dl className="sd-sec-list">
+      <div><dt>Knowledge base</dt><dd>Articles matched to the question</dd></div>
+      <div><dt>Web citations</dt><dd>Draft links found in search results</dd></div>
+      <div><dt>Excluded links</dt><dd>Draft links missing from results</dd></div>
+      <div><dt>Other results</dt><dd>Pages retrieved without a citation</dd></div>
+    </dl>
   );
 }
 
@@ -176,13 +174,13 @@ export function Bento() {
   return (
     <section id="product" className="sd-sec sd-bento">
       <div className="sd-wrap">
-        <Reveal><p className="sd-kicker">The product, working</p></Reveal>
-        <Reveal delay={60}><h2 className="sd-h2">Try the parts that matter.</h2></Reveal>
+        <Reveal><p className="sd-kicker">Inside the console</p></Reveal>
+        <Reveal delay={60}><h2 className="sd-h2">What shapes a reply?</h2></Reveal>
         <div className="sd-grid">
-          <Card wide title="A provider goes down. The desk doesn't." body="Synthesis tries Gemini first, then OpenAI, then Groq. The model that actually answered is saved with the ticket."><FailoverDemo /></Card>
-          <Card title="Know when not to answer." body="One rule decides escalation: confidence under 70%, or a frustrated or critical customer."><ThresholdDemo /></Card>
-          <Card title="Every answer has a price." body="Tokens are counted per run and priced from a versioned table. Move the sliders to see the arithmetic."><CostDemo /></Card>
-          <Card title="Claims you can check." body="Drafts carry citations back to the runbook chunks and web sources they used."><CiteDemo /></Card>
+          <Card wide title="Provider fallback" body="Synthesis tries Gemini first, then OpenAI, then Groq. The model that actually answered is saved with the ticket."><FailoverDemo /></Card>
+          <Card title="Know when not to answer." body="Missing evidence triggers review. With evidence in place, see how confidence and customer sentiment affect routing."><ThresholdDemo /></Card>
+          <Card title="Estimate model costs." body="Adjust token counts to estimate cost using the rates shown. Check the ticket for the recorded usage."><CostDemo /></Card>
+          <Card title="Check the sources." body="Open a ticket to see which sources matched the request and which web links were excluded."><EvidenceGuide /></Card>
           <Card title="Built for a real team." body="Enterprise sign-in, cookie sessions and a test suite from day one."><SecurityDemo /></Card>
         </div>
       </div>
@@ -205,8 +203,8 @@ export function Stack() {
       <div className="sd-wrap sd-split">
         <div>
           <Reveal><p className="sd-kicker">Under the hood</p></Reveal>
-          <Reveal delay={60}><h2 className="sd-h2">Boring, inspectable parts.</h2></Reveal>
-          <Reveal delay={120}><p className="sd-body">Nothing is a black box. Every run stores its stage trace, timings, model, token counts and cost, so you can open any ticket and see exactly what happened.</p></Reveal>
+          <Reveal delay={60}><h2 className="sd-h2">Trace a request.</h2></Reveal>
+          <Reveal delay={120}><p className="sd-body">Open a completed ticket to inspect the stages, model, timing and estimated token usage.</p></Reveal>
         </div>
         <Reveal delay={100}>
           <dl className="sd-table">
