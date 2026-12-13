@@ -1,13 +1,10 @@
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
-  Bot,
   Check,
   CheckCircle,
   Copy,
   Cpu,
-  ExternalLink,
-  Globe,
   Inbox,
   Loader2,
   Mail,
@@ -26,6 +23,7 @@ import { StatusIndicator } from "@/components/ui/StatusIndicator";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import TicketEvidence from "../components/TicketEvidence";
 import StepTrace from "../components/StepTrace";
 import { ESCALATION_FLOOR, SAMPLE_PRESETS } from "../constants";
 import { useSupport } from "../supportCtx";
@@ -476,7 +474,8 @@ export default function TicketsPage() {
                 {activeTicket.escalation && (
                   <DashboardPanel
                     title="Escalation handoff"
-                    subtitle="Confidence fell below threshold; human review recommended"
+                    subtitle={activeTicket.telemetry?.escalationReasons?.join(" · ") ||
+                      activeTicket.confidenceBreakdown || "This ticket was flagged for human review."}
                     action={<StatusIndicator tone="escalated" label="Tier-2 Escalation" />}
                   >
                     <div className="space-y-3 text-xs">
@@ -638,94 +637,7 @@ export default function TicketsPage() {
                   </div>
                 </DashboardPanel>
 
-                {/* Knowledge & Web Search Grounding */}
-                <DashboardPanel
-                  title="Knowledge & web grounding"
-                  subtitle="Internal runbooks and live Tavily web search sources"
-                  action={
-                    activeTicket.searchResults && activeTicket.searchResults.length > 0 ? (
-                      <StatusIndicator
-                        tone="success"
-                        label={`${activeTicket.searchResults.length} Web Sources`}
-                      />
-                    ) : (
-                      <StatusIndicator tone="info" label="Runbook Grounded" />
-                    )
-                  }
-                >
-                  <div className="space-y-3">
-                    {activeTicket.searchQuery && (
-                      <div className="flex items-start gap-2 rounded-xl border border-[#242838] bg-[#07080d] p-3 text-xs">
-                        <Search className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#FF6B0A]" />
-                        <div>
-                          <span className="font-bold text-[#f4f1ea]">Search Query: </span>
-                          <span className="font-mono text-[#a3a8bb]">"{activeTicket.searchQuery}"</span>
-                        </div>
-                      </div>
-                    )}
-
-                    {activeTicket.sources && activeTicket.sources.length > 0 && (
-                      <div className="rounded-xl border border-[#242838] bg-[#07080d] p-3">
-                        <div className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#5BE3A8]">
-                          <Bot className="h-3.5 w-3.5" /> Cited Knowledge Sources
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {activeTicket.sources.map((src, idx) => (
-                            <span
-                              key={idx}
-                              className="rounded-lg border border-[#242838] bg-[#151826] px-2.5 py-1 font-mono text-[10px] text-[#f4f1ea]"
-                            >
-                              {src}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {activeTicket.searchResults && activeTicket.searchResults.length > 0 ? (
-                      <div className="space-y-2.5">
-                        {activeTicket.searchResults.map((res, i) => (
-                          <div
-                            key={i}
-                            className="space-y-1.5 rounded-xl border border-[#242838] bg-[#0b0d14] p-3.5 transition hover:border-[#323852]"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <a
-                                href={res.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex items-center gap-1.5 line-clamp-1 text-xs font-bold text-[#FF6B0A] hover:underline"
-                              >
-                                {res.title}
-                                <ExternalLink className="h-3 w-3 shrink-0" />
-                              </a>
-                              <span className="shrink-0 rounded bg-[#151826] px-2 py-0.5 font-mono text-[10px] text-[#767c92]">
-                                {(() => {
-                                  try {
-                                    return new URL(res.url).hostname;
-                                  } catch {
-                                    return "web";
-                                  }
-                                })()}
-                              </span>
-                            </div>
-                            <p className="line-clamp-3 text-[11px] leading-relaxed text-[#a3a8bb]">
-                              {res.snippet}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="rounded-xl border border-[#242838] bg-[#07080d] p-4 text-xs text-[#a3a8bb]">
-                        <div className="mb-1 flex items-center gap-2 font-semibold text-[#5BE3A8]">
-                          <Globe className="h-3.5 w-3.5" />
-                          External web search bypassed
-                        </div>
-                        Internal knowledge runbooks provided sufficient context for this ticket.
-                      </div>
-                    )}
-                  </div>
-                </DashboardPanel>
+                <TicketEvidence ticket={activeTicket} />
 
                 {/* Agent Orchestrator Trace */}
                 <DashboardPanel
